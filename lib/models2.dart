@@ -315,6 +315,7 @@ class Group {
     this.image,
     this.note = '',
     this.deadline = '',
+    this.family = '',
   })  : steps = steps ?? {},
         slots = slots ?? [],
         costs = costs ?? [];
@@ -330,6 +331,12 @@ class Group {
 
   /// 截團（要下單）的日期 yyyy-MM-dd；空白 = 沒設定。
   String deadline;
+
+  /// 同一批的車（貼名單自動開的第 2、3 車）共用第 1 車的 id；空白 = 自己就是第 1 車。
+  String family;
+
+  /// 這批車的共同 id。
+  String get familyKey => family.isEmpty ? id : family;
 
   /// 離截團還有幾天（0 = 今天，負數 = 已過）。沒設日期或已經下單就是 null，不用提醒。
   int? daysToDeadline(DateTime now) {
@@ -422,6 +429,7 @@ class Group {
         'image': image,
         'note': note,
         'deadline': deadline,
+        'family': family,
       };
   factory Group.fromJson(Map<String, dynamic> j) => Group(
         id: j['id'],
@@ -437,6 +445,7 @@ class Group {
         image: j['image'],
         note: j['note'] ?? '',
         deadline: j['deadline'] ?? '',
+        family: j['family'] ?? '',
       );
 }
 

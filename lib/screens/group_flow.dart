@@ -7,9 +7,10 @@ import 'package:image_picker/image_picker.dart';
 import '../core/money.dart';
 import '../main.dart';
 import '../models.dart' show kShipMethods;
+import '../auto_seat.dart';
 import '../models2.dart';
 import '../ui.dart';
-import 'buyers_page.dart' show carsOf;
+import 'buyers_page.dart' show buyerKey, carsOf;
 import 'group_page.dart' show SlotPage;
 import 'item_form.dart' show today;
 import 'pack_picker.dart';
@@ -88,6 +89,310 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
     g.image = base64Encode(await x.readAsBytes());
     _save();
   }
+
+  /// 貼上名單：每行「名字 號碼」，先到先得分車，不夠位就開下一車。先預覽，確認才分。
+  Future<void> _paste() async {
+    // 不自動讀剪貼簿（iPhone 每次都會彈出「貼上」確認），讓用戶自己貼進框裡。
+    final text = TextEditingController();
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, setS) {
+        final plan = previewSeats(store, g, text.text);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(c).bottom),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.8),
+            child: ListView(shrinkWrap: true, children: [
+              const Text('貼上名單自動分車',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              const Text(
+                  '每行一個人：前面是名字，最後的數字是想要的號碼，例如「小美 146」= 要 1、4、6 號。\n'
+                  '號碼 = 成員：1 Sungho、2 Riwoo、3 Jaehyun、4 Taesan、5 Leehan、6 Woonhak。\n'
+                  '按名單先後先到先得，先填滿第 1 車，那個號碼滿了就放下一車，不夠就自動開新車。',
+                  style: TextStyle(fontSize: 12, color: cSub)),
+              const SizedBox(height: 8),
+              TextField(
+                controller: text,
+                autofocus: true,
+                minLines: 4,
+                maxLines: 10,
+                decoration: const InputDecoration(hintText: '小美 146\n阿欣 23\n樂樂 45'),
+                onChanged: (_) => setS(() {}),
+              ),
+              const SizedBox(height: 8),
+              if (plan.results.isNotEmpty) ...[
+                Text(
+                  '分 ${plan.results.length} 個位'
+                  '${plan.newCars > 0 ? '，會新開 ${plan.newCars} 台車' : ''}',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                for (final r in plan.results)
+                  Text(
+                    '${r.buyer} → 第 ${r.car} 車 ${r.member}${r.newCar ? '（新開）' : ''}',
+                    style: TextStyle(fontSize: 13, color: r.newCar ? cNavy : cInk),
+                  ),
+              ],
+              for (final p in plan.problems)
+                Text(p, style: const TextStyle(fontSize: 13, color: cWarn)),
+              const SizedBox(height: 12),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: plan.results.isEmpty ? null : () => Navigator.pop(c, true),
+                child: Text(plan.results.isEmpty ? '貼上名單後會先預覽' : '照這樣分車'),
+              ),
+            ]),
+          ),
+        );
+      }),
+    );
+    if (ok != true) return;
+    final plan = applySeats(store, g, text.text);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('分好了 ${plan.results.length} 個位'
+            '${plan.newCars > 0 ? '，新開了 ${plan.newCars} 台車' : ''}')));
+  }
+
+  /// 座位圖：這批每台車的每個位。灰 = 剩位、粉 = 未付、綠 = 已付、藍 = 已寄。
+  Widget _seatMap() {
+    final cars = familyOf(store, g);
+    if (cars.every((c) => c.slots.isEmpty)) return const SizedBox.shrink();
+    Widget seat(Group car, Slot s, double size) {
+      final (Color bg, Color fg, Border? border) = s.self
+          ? (Colors.white, cNavy, Border.all(color: cNavy))
+          : !s.taken
+              ? (const Color(0xFFE6E9EE), cSub, null)
+              : s.sent
+                  ? (cAccent, Colors.white, null)
+                  : s.paid
+                      ? (cGoodTint, cGood, null)
+                      : (const Color(0xFFFBDDE7), const Color(0xFFA02D5C), null);
+      final n = kSeatOrder.indexOf(s.member);
+      return InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _seatActions(car, s),
+        child: Container(
+          width: size,
+          height: size,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+              color: bg, borderRadius: BorderRadius.circular(8), border: border),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text(n >= 0 ? '${n + 1}' : s.member.characters.first,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg)),
+            Text(
+              s.self ? '自留' : (s.taken ? s.buyer.replaceFirst(RegExp(r'^@'), '') : s.member),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 9, color: fg),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    Widget legend(Color c, String t, {Border? b}) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+              width: 12,
+              height: 12,
+              decoration:
+                  BoxDecoration(color: c, borderRadius: BorderRadius.circular(3), border: b)),
+          const SizedBox(width: 4),
+          Text(t, style: const TextStyle(fontSize: 11, color: cSub)),
+        ]);
+
+    return Card2(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('座位圖', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 2),
+        // 最上面：還剩哪些號碼。
+        Builder(builder: (_) {
+          final left = [
+            for (final (k, car) in cars.indexed)
+              if (car.slots.any((s) => !s.taken))
+                '第${k + 1}車 ${[
+                  for (final s in car.slots)
+                    if (!s.taken) kSeatOrder.contains(s.member) ? '${kSeatOrder.indexOf(s.member) + 1}' : s.member,
+                ].join('、')} 號',
+          ];
+          return Text(left.isEmpty ? '全部坐滿' : '還剩：${left.join('；')}',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: left.isEmpty ? cGood : cNavy));
+        }),
+        const SizedBox(height: 4),
+        Wrap(spacing: 10, runSpacing: 4, children: [
+          legend(const Color(0xFFE6E9EE), '剩位'),
+          legend(const Color(0xFFFBDDE7), '未付'),
+          legend(cGoodTint, '已付'),
+          legend(cAccent, '已寄'),
+          legend(Colors.white, '自留', b: Border.all(color: cNavy)),
+        ]),
+        for (final (k, car) in cars.indexed) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            Text('第 ${k + 1} 車',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: car.id == g.id ? cAccent : cSub)),
+            const SizedBox(width: 6),
+            Text('${car.slots.where((s) => s.taken).length}/${car.slots.length}',
+                style: const TextStyle(fontSize: 11, color: cSub)),
+            if (car.id != g.id)
+              const Text('  點座位去那一車', style: TextStyle(fontSize: 11, color: cSub)),
+          ]),
+          const SizedBox(height: 4),
+          // 一行剛好放 6 個位，位多的話換行。
+          LayoutBuilder(builder: (context, box) {
+            final w = ((box.maxWidth - 4 * 5) / 6).clamp(40.0, 64.0);
+            return Wrap(spacing: 4, runSpacing: 4, children: [
+              for (final s in car.slots) seat(car, s, w),
+            ]);
+          }),
+        ],
+        // 按名字看那個人坐哪幾車、哪幾號。
+        Builder(builder: (_) {
+          final names = <String, String>{};
+          for (final car in cars) {
+            for (final s in car.slots.where((s) => s.sold)) {
+              names.putIfAbsent(buyerKey(s.buyer), () => s.buyer);
+            }
+          }
+          if (names.isEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('按名字看位：', style: TextStyle(fontSize: 12, color: cSub)),
+              ),
+              for (final b in names.values)
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(b, style: const TextStyle(fontSize: 12)),
+                  onPressed: () => _showPerson(b),
+                ),
+            ]),
+          );
+        }),
+      ]),
+    );
+  }
+
+  /// 某人在這批車的全部位，例如「第1車 1、4、6號；第2車 4號」。
+  String _seatsOf(String buyer) {
+    final key = buyerKey(buyer);
+    final parts = <String>[];
+    for (final (k, car) in familyOf(store, g).indexed) {
+      final nums = [
+        for (final s in car.slots)
+          if (s.taken && !s.self && buyerKey(s.buyer) == key)
+            kSeatOrder.contains(s.member) ? '${kSeatOrder.indexOf(s.member) + 1}' : s.member,
+      ];
+      if (nums.isNotEmpty) parts.add('第${k + 1}車 ${nums.join('、')}號');
+    }
+    return parts.join('；');
+  }
+
+  /// 按座位圖的一格：改狀態（未付／已付／已寄／剩位），看這個人坐哪裡，或打開那個位改資料。
+  Future<void> _seatActions(Group car, Slot s) async {
+    final n = kSeatOrder.indexOf(s.member);
+    final label = '${car.id == g.id ? '' : '${baseName(car.name)} '}${n >= 0 ? '${n + 1}號 ' : ''}${s.member}';
+    final act = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            title: Text(s.taken && !s.self ? '${s.buyer} · $label' : label,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: s.taken && !s.self ? Text('${s.buyer} 的位：${_seatsOf(s.buyer)}') : null,
+          ),
+          if (s.taken && !s.self) ...[
+            for (final (k, t) in const [('unpaid', '未付'), ('paid', '已付'), ('sent', '已寄')])
+              ListTile(
+                leading: Icon(
+                    (k == 'sent' && s.sent) ||
+                            (k == 'paid' && s.paid && !s.sent) ||
+                            (k == 'unpaid' && !s.paid && !s.sent)
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked),
+                title: Text(t),
+                onTap: () => Navigator.pop(c, k),
+              ),
+            ListTile(
+              leading: const Icon(Icons.event_seat_outlined),
+              title: const Text('改成剩位（拿走這個人）'),
+              onTap: () => Navigator.pop(c, 'free'),
+            ),
+          ],
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: Text(s.taken ? '打開這個位改資料' : '填這個位的車員'),
+            onTap: () => Navigator.pop(c, 'edit'),
+          ),
+        ]),
+      ),
+    );
+    if (act == null || !mounted) return;
+    if (act == 'edit') {
+      if (car.id == g.id) {
+        await _slot(s);
+      } else {
+        await Navigator.push(
+            context, MaterialPageRoute(builder: (_) => SlotPage(car.id, s.id)));
+      }
+      setState(() {});
+      return;
+    }
+    if (act == 'free' &&
+        !await confirm(context, '改成剩位？', '${s.buyer} 會從 $label 拿走。', ok: '改成剩位')) {
+      return;
+    }
+    switch (act) {
+      case 'unpaid':
+        s
+          ..paid = false
+          ..sent = false;
+      case 'paid':
+        s
+          ..paid = true
+          ..paidDate = s.paidDate.isEmpty ? today() : s.paidDate
+          ..sent = false;
+      case 'sent':
+        s
+          ..paid = true
+          ..paidDate = s.paidDate.isEmpty ? today() : s.paidDate
+          ..sent = true
+          ..sentDate = today();
+      case 'free':
+        s
+          ..buyer = ''
+          ..paid = false
+          ..sent = false;
+    }
+    store.saveGroup(car);
+    setState(() {});
+  }
+
+  /// 按名字：這個人在這批車的全部位。
+  void _showPerson(String buyer) => showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(buyer),
+          content: Text(_seatsOf(buyer)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('好')),
+          ],
+        ),
+      );
 
   Future<void> _slot(Slot? s) async {
     await Navigator.push(
@@ -720,6 +1025,8 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
           ),
         ),
       const SizedBox(height: 8),
+      _seatMap(),
+      const SizedBox(height: 8),
       // 付款一覽：已付幾人、未付幾人和金額。
       if (g.slots.any((s) => s.sold))
         Builder(builder: (_) {
@@ -843,14 +1150,14 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
         ]),
       ),
       const SizedBox(height: 8),
-      Row(children: [
+      // 手機上放不下一行時自動換行，不會擠爆。
+      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         OutlinedButton.icon(
           onPressed: () => _slot(null),
           icon: const Icon(Icons.add),
           label: const Text('加一個位'),
         ),
         if (g.slots.isEmpty) ...[
-          const SizedBox(width: 8),
           OutlinedButton(
             onPressed: () {
               for (final m in store.members.where((m) => m != '團體')) {
@@ -861,11 +1168,17 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
             child: const Text('每位成員各一個'),
           ),
         ],
-        const Spacer(),
         Text('全部賣出差價 ${total >= 0 ? '+' : ''}${fmt(total)}',
             style: TextStyle(
                 fontSize: 13, fontWeight: FontWeight.w700, color: total >= 0 ? cGood : cWarn)),
       ]),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+        onPressed: _paste,
+        icon: const Icon(Icons.content_paste),
+        label: const Text('貼上名單自動分車'),
+      ),
       const SizedBox(height: 16),
       _big(g.steps.containsKey('開團') ? '複製開車文案' : '開車並複製開車文案', () {
         g.steps.putIfAbsent('開團', today);
