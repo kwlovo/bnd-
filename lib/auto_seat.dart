@@ -50,7 +50,8 @@ String _half(String s) => s.replaceAllMapped(
 
 /// 解讀貼上的名單。每行：名字、想要的號碼（1–6），可以再加電話號碼和「paid」，例如
 /// 「小美 146」（要 1、4、6 號）、「小美 146 paid」（已付款）、「小美 91234567 146」（有電話）。
-/// 號碼段 = 只有 1–6、最多 6 個數字；其他全是數字的是電話號碼（可以分開寫，例如「9123 4567」）。
+/// 沒有名字、只有電話的（「5941 1467 16」），電話就是名字。
+/// 號碼 = 最後一段只有 1–6、最多 6 個數字的；其他全是數字的是電話（分開幾段寫會接起來）。
 (List<Claim>, List<String>) parseRoster(String text) {
   final claims = <Claim>[];
   final bad = <String>[];
@@ -60,48 +61,59 @@ String _half(String s) => s.replaceAllMapped(
   for (final raw in _half(text).split(RegExp(r'\r?\n'))) {
     final line = raw.trim();
     if (line.isEmpty) continue;
-    final tokens = line
+    final all = line
         .split(RegExp(r'[\s,，、/]+'))
         .where((t) => t.isNotEmpty)
         .toList();
+    final paid = all.any(paidWord.hasMatch);
+    final tokens = all.where((t) => !paidWord.hasMatch(t)).toList();
+
+    // 號碼：最後一段像號碼的（至少要留一段做名字或電話）；
+    // 前面緊接的單個數字也是號碼（「momo 1 4」）。
     final nums = <int>[];
-    final phone = StringBuffer();
+    var seatAt = -1;
+    for (var k = tokens.length - 1; k >= 1; k--) {
+      if (seatCode.hasMatch(tokens[k])) {
+        seatAt = k;
+        break;
+      }
+    }
+    final seatIdx = <int>{};
+    if (seatAt >= 0) {
+      seatIdx.add(seatAt);
+      for (var k = seatAt - 1; k >= 1 && RegExp(r'^[1-6]$').hasMatch(tokens[k]); k--) {
+        seatIdx.add(k);
+      }
+      for (final k in seatIdx.toList()..sort()) {
+        nums.addAll(tokens[k].split('').map(int.parse));
+      }
+    }
     final name = <String>[];
-    var paid = false;
-    var lastWasPhone = false;
-    for (final t in tokens) {
-      if (paidWord.hasMatch(t)) {
-        paid = true;
-        lastWasPhone = false;
-      } else if (seatCode.hasMatch(t) &&
-          name.isNotEmpty &&
-          // 緊接一段未寫完的電話（少於 8 位）的，當作電話的下半段。
-          !(lastWasPhone && phone.length < 8)) {
-        nums.addAll(t.split('').map(int.parse));
-        lastWasPhone = false;
-      } else if (digits.hasMatch(t) && name.isNotEmpty) {
-        // 電話號碼：分開幾段寫的會接起來。
-        phone.write(t);
-        lastWasPhone = true;
+    final phone = StringBuffer();
+    for (var k = 0; k < tokens.length; k++) {
+      if (seatIdx.contains(k)) continue;
+      if (digits.hasMatch(tokens[k])) {
+        phone.write(tokens[k]);
       } else {
-        name.add(t);
-        lastWasPhone = false;
+        name.add(tokens[k]);
       }
     }
     // 名字和號碼黏在一起（「小美146」）：名字不是數字結尾時，拆開最後的 1–6。
-    if (nums.isEmpty && name.length == 1) {
+    if (nums.isEmpty && name.length == 1 && phone.isEmpty) {
       final m = RegExp(r'^(.*\D)([1-6]{1,6})$').firstMatch(name.single);
       if (m != null) {
         name[0] = m[1]!;
         nums.addAll(m[2]!.split('').map(int.parse));
       }
     }
-    if (nums.isEmpty || name.isEmpty) {
+    // 沒有名字：電話就是名字。
+    final who = name.isNotEmpty ? name.join(' ') : phone.toString();
+    if (nums.isEmpty || who.isEmpty) {
       bad.add('看不懂：$line');
       continue;
     }
     for (final n in nums) {
-      claims.add(Claim(name.join(' '), n, phone: phone.toString(), paid: paid));
+      claims.add(Claim(who, n, phone: phone.toString(), paid: paid));
     }
   }
   return (claims, bad);

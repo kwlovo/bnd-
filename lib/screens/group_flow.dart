@@ -14,6 +14,7 @@ import 'buyers_page.dart' show buyerKey, carsOf;
 import 'group_page.dart' show SlotPage;
 import 'item_form.dart' show today;
 import 'pack_picker.dart';
+import 'paste_roster.dart';
 import 'templates_page.dart';
 
 /// 車主的一台車，按草圖分成四個畫面：開車、下單、到貨後、成本。
@@ -95,68 +96,9 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
 
   /// 貼上名單：每行「名字 號碼」，先到先得分車，不夠位就開下一車。先預覽，確認才分。
   Future<void> _paste() async {
-    // 不自動讀剪貼簿（iPhone 每次都會彈出「貼上」確認），讓用戶自己貼進框裡。
-    final text = TextEditingController();
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (c) => StatefulBuilder(builder: (c, setS) {
-        final plan = previewSeats(store, g, text.text);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(c).bottom),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.8),
-            child: ListView(shrinkWrap: true, children: [
-              const Text('貼上名單自動分車',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              const Text(
-                  '每行一個人：前面是名字，最後的數字是想要的號碼，例如「小美 146」= 要 1、4、6 號。\n'
-                  '可以加電話號碼（會記下完整號碼）；寫「paid」= 已付款，例如「小美 91234567 146 paid」。\n'
-                  '號碼 = 成員：1 Sungho、2 Riwoo、3 Jaehyun、4 Taesan、5 Leehan、6 Woonhak。\n'
-                  '按名單先後先到先得，先填滿第 1 車，那個號碼滿了就放下一車，不夠就自動開新車。',
-                  style: TextStyle(fontSize: 12, color: cSub)),
-              const SizedBox(height: 8),
-              TextField(
-                controller: text,
-                autofocus: true,
-                minLines: 4,
-                maxLines: 10,
-                decoration: const InputDecoration(hintText: '小美 146 paid\n阿欣 91234567 23\n樂樂 45'),
-                onChanged: (_) => setS(() {}),
-              ),
-              const SizedBox(height: 8),
-              if (plan.results.isNotEmpty) ...[
-                Text(
-                  '分 ${plan.results.length} 個位'
-                  '${plan.newCars > 0 ? '，會新開 ${plan.newCars} 台車' : ''}',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                for (final r in plan.results)
-                  Text(
-                    '${r.buyer}${r.phone.isEmpty ? '' : '（${r.phone}）'} → 第 ${r.car} 車 ${r.member}'
-                    '${r.paid ? ' · 已付' : ''}${r.newCar ? '（新開）' : ''}',
-                    style: TextStyle(fontSize: 13, color: r.newCar ? cNavy : cInk),
-                  ),
-              ],
-              for (final p in plan.problems)
-                Text(p, style: const TextStyle(fontSize: 13, color: cWarn)),
-              const SizedBox(height: 12),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: plan.results.isEmpty ? null : () => Navigator.pop(c, true),
-                child: Text(plan.results.isEmpty ? '貼上名單後會先預覽' : '照這樣分車'),
-              ),
-            ]),
-          ),
-        );
-      }),
-    );
-    if (ok != true) return;
-    final plan = applySeats(store, g, text.text);
-    if (!mounted) return;
+    final plan = await Navigator.push<SeatPlan>(
+        context, MaterialPageRoute(builder: (_) => PasteRosterPage(g.id)));
+    if (plan == null || !mounted) return;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('分好了 ${plan.results.length} 個位'
