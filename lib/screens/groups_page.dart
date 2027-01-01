@@ -9,6 +9,7 @@ import '../models2.dart';
 import '../ui.dart';
 import 'buyers_page.dart';
 import 'follow_page.dart';
+import '../auto_seat.dart' show baseName, familyOf;
 import 'group_flow.dart';
 import 'item_form.dart' show today;
 
@@ -109,7 +110,13 @@ class GroupsPage extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final mine = store.groups.where((g) => g.owner).toList().reversed.toList();
+          // 同一批自動開的車（第 2、3 車…）合成一張卡，只列第 1 車；
+          // 第 1 車被刪了的話，剩下最早那台當代表。
+          final owned = store.groups.where((g) => g.owner).toList();
+          final mine = [
+            for (final g in owned)
+              if (owned.firstWhere((x) => x.familyKey == g.familyKey) == g) g,
+          ].reversed.toList();
           final joined = store.groups.where((g) => !g.owner).toList().reversed.toList();
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
@@ -190,8 +197,12 @@ class _GroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unpaid = g.slots.where((s) => (g.owner ? s.sold : true) && !s.paid).length;
-    final free = g.slots.where((s) => !s.taken).length;
+    // 車主的車：連同這批其他車一起算。
+    final cars = g.owner ? familyOf(store, g) : [g];
+    final slots = [for (final c in cars) ...c.slots];
+    final unpaid = slots.where((s) => (g.owner ? s.sold : true) && !s.paid).length;
+    final free = slots.where((s) => !s.taken).length;
+    final margin = cars.fold<int>(0, (a, c) => a + c.margin);
     final done = g.nextStep.isEmpty;
     if (!g.owner) {
       // 我跟的車：只顯示團名、價格、寄出了沒有。
@@ -250,9 +261,13 @@ class _GroupCard extends StatelessWidget {
               const SizedBox(width: 10),
             ],
             Expanded(
-              child: Text(g.name,
+              child: Text(cars.length > 1 ? baseName(g.name) : g.name,
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             ),
+            if (cars.length > 1) ...[
+              Tag('${cars.length} 車', fg: Colors.white, bg: cNavy),
+              const SizedBox(width: 4),
+            ],
             g.owner
                 ? const Tag('車主', fg: Colors.white, bg: cAccent)
                 : const Tag('車員', fg: cAccent, bg: Colors.white, dashed: true),
@@ -261,8 +276,8 @@ class _GroupCard extends StatelessWidget {
           StepBar(g),
           const SizedBox(height: 8),
           Text(
-            '${done ? '已完成' : '下一步：${g.owner && (g.nextStep == '分好' || g.nextStep == '寄出') ? '打包寄出' : g.nextStep}'} · ${g.slots.length} 位'
-            '${g.owner ? ' · 差價 ${fmt(g.margin)}' : ''}',
+            '${done ? '已完成' : '下一步：${g.owner && (g.nextStep == '分好' || g.nextStep == '寄出') ? '打包寄出' : g.nextStep}'}${cars.length > 1 ? ' · ${cars.length} 車' : ''} · ${slots.length} 位'
+            '${g.owner ? ' · 差價 ${fmt(margin)}' : ''}',
             style: const TextStyle(fontSize: 13, color: cSub),
           ),
           if (deadlineText(g) case final t?) ...[
