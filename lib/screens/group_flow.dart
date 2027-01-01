@@ -30,6 +30,9 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
   /// 「打包寄出」那一頁在程式裡叫「寄出」。
   late String view = g.nextStep.isEmpty || g.nextStep == '分好' ? '寄出' : g.nextStep;
   bool samePrice = false;
+
+  /// 按了名字：座位圖只有這個人的位發亮，其他變淡。null = 沒有選人。
+  String? focus;
   final postCtl = <String, TextEditingController>{};
   final outCtl = <String, TextEditingController>{};
   final allPrice = TextEditingController();
@@ -110,6 +113,7 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
               const SizedBox(height: 4),
               const Text(
                   '每行一個人：前面是名字，最後的數字是想要的號碼，例如「小美 146」= 要 1、4、6 號。\n'
+                  '可以加電話號碼（會記下完整號碼）；寫「paid」= 已付款，例如「小美 91234567 146 paid」。\n'
                   '號碼 = 成員：1 Sungho、2 Riwoo、3 Jaehyun、4 Taesan、5 Leehan、6 Woonhak。\n'
                   '按名單先後先到先得，先填滿第 1 車，那個號碼滿了就放下一車，不夠就自動開新車。',
                   style: TextStyle(fontSize: 12, color: cSub)),
@@ -119,7 +123,7 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
                 autofocus: true,
                 minLines: 4,
                 maxLines: 10,
-                decoration: const InputDecoration(hintText: '小美 146\n阿欣 23\n樂樂 45'),
+                decoration: const InputDecoration(hintText: '小美 146 paid\n阿欣 91234567 23\n樂樂 45'),
                 onChanged: (_) => setS(() {}),
               ),
               const SizedBox(height: 8),
@@ -132,7 +136,8 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
                 const SizedBox(height: 4),
                 for (final r in plan.results)
                   Text(
-                    '${r.buyer} → 第 ${r.car} 車 ${r.member}${r.newCar ? '（新開）' : ''}',
+                    '${r.buyer}${r.phone.isEmpty ? '' : '（${r.phone}）'} → 第 ${r.car} 車 ${r.member}'
+                    '${r.paid ? ' · 已付' : ''}${r.newCar ? '（新開）' : ''}',
                     style: TextStyle(fontSize: 13, color: r.newCar ? cNavy : cInk),
                   ),
               ],
@@ -173,7 +178,12 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
                       ? (cGoodTint, cGood, null)
                       : (const Color(0xFFFBDDE7), const Color(0xFFA02D5C), null);
       final n = kSeatOrder.indexOf(s.member);
-      return InkWell(
+      // 選了某人：他的位加粗深藍框發亮，其他位變淡。
+      final mine = focus != null && s.sold && buyerKey(s.buyer) == focus;
+      final dim = focus != null && !mine;
+      return Opacity(
+        opacity: dim ? 0.25 : 1,
+        child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () => _seatActions(car, s),
         child: Container(
@@ -181,7 +191,12 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
           height: size,
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-              color: bg, borderRadius: BorderRadius.circular(8), border: border),
+              color: bg,
+              borderRadius: BorderRadius.circular(8),
+              border: mine ? Border.all(color: cNavy, width: 3) : border,
+              boxShadow: mine
+                  ? const [BoxShadow(color: Color(0x662B55D9), blurRadius: 8)]
+                  : null),
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Text(n >= 0 ? '${n + 1}' : s.member.characters.first,
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg)),
@@ -193,6 +208,7 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
             ),
           ]),
         ),
+      ),
       );
     }
 
@@ -271,13 +287,17 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
             child: Wrap(spacing: 6, runSpacing: 6, children: [
               const Padding(
                 padding: EdgeInsets.only(top: 6),
-                child: Text('按名字看位：', style: TextStyle(fontSize: 12, color: cSub)),
+                child: Text('按名字，座位圖會亮起他的位：', style: TextStyle(fontSize: 12, color: cSub)),
               ),
               for (final b in names.values)
-                ActionChip(
+                ChoiceChip(
                   visualDensity: VisualDensity.compact,
+                  showCheckmark: false,
                   label: Text(b, style: const TextStyle(fontSize: 12)),
-                  onPressed: () => _showPerson(b),
+                  selected: focus == buyerKey(b),
+                  // 再按一次取消。
+                  onSelected: (_) => setState(
+                      () => focus = focus == buyerKey(b) ? null : buyerKey(b)),
                 ),
             ]),
           );
@@ -313,7 +333,9 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
           ListTile(
             title: Text(s.taken && !s.self ? '${s.buyer} · $label' : label,
                 style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: s.taken && !s.self ? Text('${s.buyer} 的位：${_seatsOf(s.buyer)}') : null,
+            subtitle: s.taken && !s.self
+                ? Text('${s.phone.isEmpty ? '' : '電話 ${s.phone}\n'}${s.buyer} 的位：${_seatsOf(s.buyer)}')
+                : null,
           ),
           if (s.taken && !s.self) ...[
             for (final (k, t) in const [('unpaid', '未付'), ('paid', '已付'), ('sent', '已寄')])
@@ -382,17 +404,123 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
     setState(() {});
   }
 
-  /// 按名字：這個人在這批車的全部位。
-  void _showPerson(String buyer) => showDialog(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(buyer),
-          content: Text(_seatsOf(buyer)),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c), child: const Text('好')),
-          ],
+  /// 全部車員（這批所有車，在同一頁）：幾張 × 單價 = 要收多少，付了沒有。
+  Widget _people() {
+    final cars = familyOf(store, g);
+    // 按第一次出現的先後（即名單次序）。
+    final order = <String>[];
+    final seats = <String, List<(int, Slot)>>{};
+    for (final (k, car) in cars.indexed) {
+      for (final s in car.slots.where((s) => s.sold)) {
+        final key = buyerKey(s.buyer);
+        if (!seats.containsKey(key)) order.add(key);
+        seats.putIfAbsent(key, () => []).add((k + 1, s));
+      }
+    }
+    if (order.isEmpty) return const SizedBox.shrink();
+    final all = [for (final v in seats.values) ...v.map((x) => x.$2)];
+    final owe = all.where((s) => !s.paid).fold<int>(0, (a, s) => a + s.price);
+    final paidPeople = order.where((k) => seats[k]!.every((x) => x.$2.paid)).length;
+    final total = all.fold<int>(0, (a, s) => a + s.price);
+    return Card2(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('全部車員（${cars.length} 車 · ${order.length} 人 · ${all.length} 張）',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 2),
+        Text(
+          owe == 0
+              ? '全部已付款 · 共 HK\$ ${fmt(total)}'
+              : '已付 $paidPeople 人 · 未付 ${order.length - paidPeople} 人 · '
+                  '還要收 HK\$ ${fmt(owe)}（共 HK\$ ${fmt(total)}）',
+          style: TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w700, color: owe == 0 ? cGood : cWarn),
         ),
-      );
+        const SizedBox(height: 6),
+        for (final key in order)
+          Builder(builder: (_) {
+            final list = seats[key]!;
+            final first = list.first.$2;
+            final phone = list.map((x) => x.$2.phone).firstWhere((p) => p.isNotEmpty,
+                orElse: () => '');
+            final prices = {for (final x in list) x.$2.price};
+            final sum = list.fold<int>(0, (a, x) => a + x.$2.price);
+            final allPaid = list.every((x) => x.$2.paid);
+            final somePaid = list.any((x) => x.$2.paid);
+            // 例如「1車 1、4、6號 · 2車 4號」。
+            final where = <int, List<String>>{};
+            for (final (car, s) in list) {
+              final n = kSeatOrder.indexOf(s.member);
+              where.putIfAbsent(car, () => []).add(n >= 0 ? '${n + 1}' : s.member);
+            }
+            return InkWell(
+              onTap: () => setState(() => focus = focus == key ? null : key),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  border: const Border(top: BorderSide(color: Color(0xFFEBEEF3))),
+                  color: focus == key ? cAccentTint : null,
+                ),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(first.buyer,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                      if (phone.isNotEmpty)
+                        Text(phone, style: const TextStyle(fontSize: 12, color: cSub)),
+                      Text(
+                        [
+                          for (final e in where.entries)
+                            '${cars.length > 1 ? '${e.key}車 ' : ''}${e.value.join('、')}號',
+                        ].join(' · '),
+                        style: const TextStyle(fontSize: 12, color: cSub),
+                      ),
+                    ]),
+                  ),
+                  Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Text(
+                      prices.length == 1
+                          ? '${list.length} 張 × \$${fmt(prices.first)}'
+                          : '${list.length} 張',
+                      style: const TextStyle(fontSize: 12, color: cSub),
+                    ),
+                    Text('HK\$ ${fmt(sum)}',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  ]),
+                  const SizedBox(width: 8),
+                  // 點一下：這個人全部位一起標為已付／未付。
+                  GestureDetector(
+                    onTap: () {
+                      final to = !allPaid;
+                      final touched = <Group>{};
+                      for (final (car, s) in list) {
+                        s.paid = to;
+                        s.paidDate = to ? (s.paidDate.isEmpty ? today() : s.paidDate) : '';
+                        if (!to) s.sent = false;
+                        touched.add(cars[car - 1]);
+                      }
+                      for (final c in touched) {
+                        store.saveGroup(c);
+                      }
+                      setState(() {});
+                    },
+                    child: allPaid
+                        ? const Tag('已付', fg: cGood, bg: cGoodTint)
+                        : somePaid
+                            ? const Tag('部分已付', fg: cWarn, bg: cWarnTint)
+                            : const Tag('未付', fg: Color(0xFFA02D5C), bg: Color(0xFFFBDDE7)),
+                  ),
+                ]),
+              ),
+            );
+          }),
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text('點名字：座位圖亮起他的位；點「未付／已付」：他全部的位一起改。',
+              style: TextStyle(fontSize: 11, color: cSub)),
+        ),
+      ]),
+    );
+  }
 
   Future<void> _slot(Slot? s) async {
     await Navigator.push(
@@ -1016,8 +1144,12 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
             onChanged: (v) {
               final p = parseCents(v);
               if (p == null) return;
-              for (final s in g.slots) {
-                s.price = p;
+              // 全部一樣：這批每台車的每個位都用這個價。
+              for (final car in familyOf(store, g)) {
+                for (final s in car.slots) {
+                  s.price = p;
+                }
+                if (car.id != g.id) store.saveGroup(car);
               }
               priceCtl.clear();
               _save();
@@ -1027,26 +1159,14 @@ class _GroupFlowPageState extends State<GroupFlowPage> {
       const SizedBox(height: 8),
       _seatMap(),
       const SizedBox(height: 8),
-      // 付款一覽：已付幾人、未付幾人和金額。
-      if (g.slots.any((s) => s.sold))
-        Builder(builder: (_) {
-          final sold = g.slots.where((s) => s.sold).toList();
-          final unpaid = sold.where((s) => !s.paid).toList();
-          final owe = unpaid.fold<int>(0, (a, s) => a + s.price);
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              unpaid.isEmpty
-                  ? '全部 ${sold.length} 人已付款'
-                  : '已付 ${sold.length - unpaid.length} 人 · 未付 ${unpaid.length} 人，'
-                      '共 HK\$ ${fmt(owe)}（點「未付」可標為已付）',
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: unpaid.isEmpty ? cGood : cWarn),
-            ),
-          );
-        }),
+      _people(),
+      const SizedBox(height: 8),
+      if (familyOf(store, g).length > 1)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text('這一車（第 ${familyOf(store, g).indexWhere((c) => c.id == g.id) + 1} 車）的位',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: cSub)),
+        ),
       Card2(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Column(children: [

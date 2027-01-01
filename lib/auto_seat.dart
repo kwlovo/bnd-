@@ -6,17 +6,26 @@ const kSeatOrder = ['Sungho', 'Riwoo', 'Jaehyun', 'Taesan', 'Leehan', 'Woonhak']
 
 /// 名單上的一個要求：誰要幾號。
 class Claim {
-  Claim(this.buyer, this.n);
+  Claim(this.buyer, this.n, {this.phone = '', this.paid = false});
   final String buyer;
 
   /// 1–6
   final int n;
+
+  /// 電話號碼（沒寫就空白）。
+  final String phone;
+
+  /// 名單上寫了 paid：已付款。
+  final bool paid;
   String get member => kSeatOrder[n - 1];
 }
 
 /// 分好的一個位。
 class SeatResult {
-  SeatResult(this.buyer, this.member, this.car, {required this.newCar});
+  SeatResult(this.buyer, this.member, this.car,
+      {required this.newCar, this.phone = '', this.paid = false});
+  final String phone;
+  final bool paid;
   final String buyer;
   final String member;
 
@@ -39,11 +48,15 @@ class SeatPlan {
 String _half(String s) => s.replaceAllMapped(
     RegExp('[０-９]'), (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0xFF10 + 0x30));
 
-/// 解讀貼上的名單。每行：前面是名字，最後是想要的號碼（1–6），
-/// 例如「小美 146」（要 1、4、6 號）、「riwoomi 2」、「momo 1 4」、「lin，3、5」。
+/// 解讀貼上的名單。每行：名字、想要的號碼（1–6），可以再加電話號碼和「paid」，例如
+/// 「小美 146」（要 1、4、6 號）、「小美 146 paid」（已付款）、「小美 91234567 146」（有電話）。
+/// 號碼段 = 只有 1–6、最多 6 個數字；其他全是數字的是電話號碼（可以分開寫，例如「9123 4567」）。
 (List<Claim>, List<String>) parseRoster(String text) {
   final claims = <Claim>[];
   final bad = <String>[];
+  final seatCode = RegExp(r'^[1-6]{1,6}$');
+  final digits = RegExp(r'^\+?\d+$');
+  final paidWord = RegExp(r'^(paid|已付|已付款|付了)$', caseSensitive: false);
   for (final raw in _half(text).split(RegExp(r'\r?\n'))) {
     final line = raw.trim();
     if (line.isEmpty) continue;
@@ -51,26 +64,44 @@ String _half(String s) => s.replaceAllMapped(
         .split(RegExp(r'[\s,，、/]+'))
         .where((t) => t.isNotEmpty)
         .toList();
-    // 從後面數起，全是 1–6 的那幾段都是號碼（「146」= 1、4、6），前面的是名字。
     final nums = <int>[];
-    while (tokens.length > 1 && RegExp(r'^[1-6]+$').hasMatch(tokens.last)) {
-      nums.insertAll(0, tokens.removeLast().split('').map(int.parse));
+    final phone = StringBuffer();
+    final name = <String>[];
+    var paid = false;
+    var lastWasPhone = false;
+    for (final t in tokens) {
+      if (paidWord.hasMatch(t)) {
+        paid = true;
+        lastWasPhone = false;
+      } else if (seatCode.hasMatch(t) &&
+          name.isNotEmpty &&
+          // 緊接一段未寫完的電話（少於 8 位）的，當作電話的下半段。
+          !(lastWasPhone && phone.length < 8)) {
+        nums.addAll(t.split('').map(int.parse));
+        lastWasPhone = false;
+      } else if (digits.hasMatch(t) && name.isNotEmpty) {
+        // 電話號碼：分開幾段寫的會接起來。
+        phone.write(t);
+        lastWasPhone = true;
+      } else {
+        name.add(t);
+        lastWasPhone = false;
+      }
     }
     // 名字和號碼黏在一起（「小美146」）：名字不是數字結尾時，拆開最後的 1–6。
-    if (nums.isEmpty && tokens.length == 1) {
-      final m = RegExp(r'^(.*\D)([1-6]+)$').firstMatch(tokens.single);
+    if (nums.isEmpty && name.length == 1) {
+      final m = RegExp(r'^(.*\D)([1-6]{1,6})$').firstMatch(name.single);
       if (m != null) {
-        tokens[0] = m[1]!;
+        name[0] = m[1]!;
         nums.addAll(m[2]!.split('').map(int.parse));
       }
     }
-    if (nums.isEmpty) {
+    if (nums.isEmpty || name.isEmpty) {
       bad.add('看不懂：$line');
       continue;
     }
-    final name = tokens.join(' ');
     for (final n in nums) {
-      claims.add(Claim(name, n));
+      claims.add(Claim(name.join(' '), n, phone: phone.toString(), paid: paid));
     }
   }
   return (claims, bad);
@@ -113,8 +144,11 @@ SeatPlan seatClaims(List<Group> cars, List<Claim> claims, Group Function(int no)
     }
     seat
       ..buyer = c.buyer
-      ..paid = false;
-    plan.results.add(SeatResult(c.buyer, c.member, carNo, newCar: carNo > startCars));
+      ..phone = c.phone
+      ..paid = c.paid
+      ..paidDate = c.paid ? DateTime.now().toIso8601String().substring(0, 10) : '';
+    plan.results.add(SeatResult(c.buyer, c.member, carNo,
+        newCar: carNo > startCars, phone: c.phone, paid: c.paid));
   }
   plan.newCars = cars.length - startCars;
   return plan;

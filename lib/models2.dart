@@ -219,6 +219,7 @@ class Slot {
     this.packed = false,
     this.sentDate = '',
     this.itemId,
+    this.phone = '',
   }) : uses = uses ?? [];
 
   /// 這位車員的包裹已打包。
@@ -253,6 +254,9 @@ class Slot {
   /// 自留位到貨後建立的庫存周邊。
   String? itemId;
 
+  /// 車員的電話號碼（貼名單時寫了就記下）。
+  String phone;
+
   bool get taken => self || buyer.isNotEmpty;
   bool get sold => !self && buyer.isNotEmpty;
 
@@ -276,6 +280,7 @@ class Slot {
         'packed': packed,
         'sentDate': sentDate,
         'itemId': itemId,
+        'phone': phone,
       };
   factory Slot.fromJson(Map<String, dynamic> j) => Slot(
         id: j['id'],
@@ -297,6 +302,7 @@ class Slot {
         packed: j['packed'] ?? false,
         sentDate: j['sentDate'] ?? '',
         itemId: j['itemId'],
+        phone: j['phone'] ?? '',
       );
 }
 
